@@ -66,3 +66,9 @@ public sealed class WaveformData
         Peaks = new ushort[(int)Math.Ceiling(Math.Max(0, durationSeconds) * BinsPerSecond) + 2];
     }
 }
+
+/// <summary>La coupe optimisée (smart cut) n'a pas pu être réalisée : l'appelant retombe sur un ré-encodage complet.</summary>
+public sealed class SmartCutException : Exception
+{
+    public SmartCutException(string message) : base(message) { }
+}

@@ -112,6 +112,7 @@ public partial class MainWindow : Window
         {
             Status.Text = "Détection des encodeurs…";
             _available = await FfmpegService.DetectEncodersAsync();
+            Status.Text = "";
         }
         catch (Exception ex)
         {
@@ -119,18 +120,7 @@ public partial class MainWindow : Window
             MessageBox.Show("Impossible de lancer FFmpeg.\n\nPlacez ffmpeg.exe et ffprobe.exe à côté de l'application " +
                             "ou ajoutez-les au PATH (winget install Gyan.FFmpeg).\n\n" + ex.Message,
                 "FFmpeg", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
         }
-
-        var items = new List<EncoderItem>
-        {
-            new("Copie sans ré-encodage (uniquement sans ROI)", "copy"),
-            new("Auto — même codec que la source (logiciel)", "auto")
-        };
-        items.AddRange(_available.Select(e => new EncoderItem(Labels.GetValueOrDefault(e, e), e)));
-        EncoderBox.ItemsSource = items;
-        EncoderBox.SelectedIndex = 0;
-        Status.Text = "Prêt — encodeurs : " + string.Join(", ", _available);
     }
 
     // ================================================================ Chargement
@@ -654,14 +644,6 @@ public partial class MainWindow : Window
     {
         if (_info == null) return;
         UpdateResizeFields();
-
-        // Rotation / ROI / redimensionnement imposent un ré-encodage ; sinon on revient à la copie directe
-        bool needs = NeedsReencode();
-        if (EncoderBox.SelectedItem is EncoderItem cur)
-        {
-            if (needs && cur.Name == "copy") EncoderBox.SelectedIndex = 1;
-            else if (!needs && cur.Name == "auto") EncoderBox.SelectedIndex = 0;
-        }
         UpdateTarget();
     }
 
@@ -779,14 +761,16 @@ public partial class MainWindow : Window
 
     void UpdateTarget()
     {
-        if (!IsLoaded || _info == null || EncoderBox.SelectedItem is not EncoderItem enc) return;
+        if (!IsLoaded || _info == null) return;
 
-        bool copy = enc.Name == "copy";
+        // Mode déduit automatiquement : copie (coupe exacte) tant qu'on ne modifie pas l'image,
+        // sinon ré-encodage dans le codec du fichier d'origine
+        bool copy = !NeedsReencode();
         BitrateModeBox.IsEnabled = !copy;
         if (copy)
         {
             ValueBox.Visibility = ValueLabel.Visibility = Visibility.Collapsed;
-            TargetText.Text = "Copie directe : pas de perte, coupe sur image clé (début/fin approximatifs)";
+            TargetText.Text = "Copie sans perte — coupe exacte à l'image près (seuls les bouts nécessaires sont ré-encodés)";
             return;
         }
 
@@ -796,8 +780,9 @@ public partial class MainWindow : Window
         ValueBox.Visibility = ValueLabel.Visibility = showValue ? Visibility.Visible : Visibility.Collapsed;
         ValueLabel.Text = mode == RateMode.Quality ? "CRF / CQ (bas = meilleur)" : "Mbps";
 
+        string codec = _info.VCodec == "h264" ? "H.264" : _info.VCodec == "hevc" ? "HEVC" : _info.VCodec.ToUpperInvariant();
         var k = FfmpegService.TargetBitrateKbps(_info, ow, oh, mode, ParseValue());
-        TargetText.Text = $"Sortie {ow}×{oh} — " + (k is { } v
+        TargetText.Text = $"Ré-encodage {codec} — sortie {ow}×{oh} — " + (k is { } v
             ? $"débit cible ≈ {v / 1000.0:0.#} Mbps"
             : mode == RateMode.Quality ? "qualité constante" : "débit source inconnu → qualité constante (CRF 20)");
     }
@@ -812,19 +797,30 @@ public partial class MainWindow : Window
     async void Export_Click(object sender, RoutedEventArgs e)
     {
         if (_info == null) { MessageBox.Show("Ouvrez d'abord une vidéo."); return; }
-        if (EncoderBox.SelectedItem is not EncoderItem enc) return;
         StopPlayback();
         if (_end - _start < 0.05) { MessageBox.Show("La plage début/fin est trop courte."); return; }
 
         var crop = GetCrop();
         var (outW, outH, resized) = GetOutputSize();
-        if (enc.Name == "copy" && NeedsReencode())
-        {
-            MessageBox.Show("Le recadrage, la rotation et le redimensionnement nécessitent un ré-encodage : choisissez un encodeur.");
-            return;
-        }
 
-        string encoder = enc.Name == "auto" ? FfmpegService.ResolveAuto(_info, _available) : enc.Name;
+        // Aucun choix : ré-encodage dans le codec du fichier d'origine si l'image est modifiée (ROI, rotation,
+        // redimensionnement) ; sinon copie avec une coupe exacte à l'image près.
+        bool reencode = NeedsReencode();
+        string encoder = reencode ? FfmpegService.ResolveAuto(_info, _available) : "copy";
+        bool smartCut = false;
+        if (!reencode)
+        {
+            Status.Text = "Vérification des images clés…";
+            var (startOk, endOk) = await FfmpegService.CheckKeyframesAsync(_info, _start, _end);
+            Status.Text = "";
+            if (!startOk || !endOk)
+            {
+                // Début ou fin hors image clé : on ne ré-encode que les bouts nécessaires (smart cut).
+                // Vidéo avec rotation dans les métadonnées : le smart cut n'est pas possible → ré-encodage complet exact.
+                if (_info.Rotation == 0) smartCut = true;
+                else encoder = FfmpegService.ResolveAuto(_info, _available);
+            }
+        }
 
         var dlg = new SaveFileDialog
         {
@@ -862,12 +858,32 @@ public partial class MainWindow : Window
 
         try
         {
-            await FfmpegService.ExportAsync(job, progress, _exportCts.Token);
+            string note = "";
+            if (smartCut)
+            {
+                try
+                {
+                    await FfmpegService.SmartCutAsync(job, progress, _exportCts.Token);
+                    note = "\n\nCoupe exacte : seuls les bouts nécessaires ont été ré-encodés, le reste est copié sans perte.";
+                }
+                catch (SmartCutException ex)
+                {
+                    // La coupe optimisée ne convient pas à cette vidéo : on ré-encode tout
+                    Status.Text = "Coupe optimisée impossible — ré-encodage complet…";
+                    var fallback = job with { Encoder = FfmpegService.ResolveAuto(_info, _available) };
+                    await FfmpegService.ExportAsync(fallback, progress, _exportCts.Token);
+                    note = "\n\n(La coupe optimisée n'a pas pu être utilisée : " + ex.Message + ". Tout a été ré-encodé.)";
+                }
+            }
+            else
+            {
+                await FfmpegService.ExportAsync(job, progress, _exportCts.Token);
+            }
             double mb = new FileInfo(job.Output).Length / 1048576.0;
             Status.Text = $"Terminé ({mb:0.#} Mo)";
             Title = $"Terminé — {AppTitle}";
             var answer = MessageBox.Show(
-                $"Export terminé ({mb:0.#} Mo) :\n{job.Output}\n\nOuvrir le dossier ?",
+                $"Export terminé ({mb:0.#} Mo) :\n{job.Output}{note}\n\nOuvrir le dossier ?",
                 AppTitle, MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (answer == MessageBoxResult.Yes) OpenInExplorer(job.Output);
         }

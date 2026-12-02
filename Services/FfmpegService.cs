@@ -263,6 +263,266 @@ public static class FfmpegService
         }
     }
 
+    // ---------------------------------------------------------------- Images clés
+    /// <summary>
+    /// Temps (relatifs au début de la vidéo, comme -ss) des images clés autour du début et de la fin de la sélection
+    /// (±20 s). Null si ffprobe échoue.
+    /// </summary>
+    static async Task<List<double>?> GetKeyframesAsync(VideoInfo info, double start, double end)
+    {
+        string Interval(double t) => $"{Inv(Math.Max(0, t - 20))}%+40";
+
+        var (code, output, _) = await RunAsync(FfprobePath, new[]
+        {
+            "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "packet=pts_time,flags:format=start_time",
+            "-of", "csv=p=0",
+            "-read_intervals", Interval(start) + "," + Interval(end),
+            info.Path
+        });
+        if (code != 0) return null;
+
+        double offset = 0;                 // start_time du conteneur : ffprobe donne des pts bruts, FFmpeg -ss est relatif
+        var keys = new List<double>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split(',');
+            if (parts.Length == 1)
+            {
+                if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var st)) offset = st;
+                continue;
+            }
+            if (parts[1].Contains('K') &&
+                double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var t))
+                keys.Add(t);
+        }
+        return keys.Select(k => k - offset).ToList();
+    }
+
+    /// <summary>
+    /// Indique si le début et la fin de la sélection tombent sur des images clés. Seule une coupe alignée sur des images
+    /// clés peut être exacte en copie sans ré-encodage (début : on part d'une image clé ; fin : l'image qui suit la fin
+    /// est une image clé, ou c'est la fin du fichier).
+    /// En cas de doute (ffprobe en échec), renvoie (true, true) pour ne pas bloquer l'export.
+    /// </summary>
+    public static async Task<(bool StartOnKey, bool EndOnKey)> CheckKeyframesAsync(VideoInfo info, double start, double end)
+    {
+        double half = 0.5 / info.Fps;
+        var keys = await GetKeyframesAsync(info, start, end);
+        if (keys == null || keys.Count == 0) return (true, true);
+
+        bool startOk = start <= half || keys.Any(k => Math.Abs(k - start) <= half);
+        bool endOk = end >= info.Duration - half || keys.Any(k => Math.Abs(k - end) <= half);
+        return (startOk, endOk);
+    }
+
+    // ---------------------------------------------------------------- Coupe optimisée (smart cut)
+    /// <summary>
+    /// Coupe exacte à l'image près en ne ré-encodant que le nécessaire :
+    ///   [début → 1re image clé]   ré-encodé (même codec, qualité élevée)
+    ///   [1re image clé → dernière image clé ≤ fin]   copié sans perte
+    ///   [dernière image clé → fin]   ré-encodé
+    /// Les morceaux sont écrits en MPEG-TS (paramètres du flux dans le flux), recollés avec le démuxeur « concat »,
+    /// puis ré-emballés en MP4 avec l'audio copié séparément. Tout est exprimé en nombre d'images exact ;
+    /// le nombre d'images du fichier final est vérifié. Lève SmartCutException si la méthode ne convient pas
+    /// (l'appelant retombe alors sur un ré-encodage complet).
+    /// Hypothèse : groupes d'images fermés (cas des caméras GoPro, de la plupart des appareils et téléphones).
+    /// </summary>
+    public static async Task SmartCutAsync(ExportJob job, IProgress<double> progress, CancellationToken ct)
+    {
+        var info = job.Info;
+        double fps = info.Fps, dt = 1.0 / fps, half = dt / 2;
+
+        if (info.Rotation != 0) throw new SmartCutException("vidéo avec une rotation dans les métadonnées");
+        if (!info.PixFmt.StartsWith("yuv420p")) throw new SmartCutException($"format de pixel {info.PixFmt} non pris en charge");
+        if (info.VCodec == "h264" && info.PixFmt.Contains("10")) throw new SmartCutException("H.264 10 bits non pris en charge");
+        string enc = info.VCodec == "h264" ? "libx264"
+                   : info.VCodec == "hevc" ? "libx265"
+                   : throw new SmartCutException($"codec {info.VCodec} non pris en charge");
+
+        long iS = (long)Math.Round(job.Start * fps);
+        long iE = (long)Math.Round(job.End * fps);
+        if (iE <= iS) throw new SmartCutException("sélection vide");
+
+        // --- Images clés : K1 = 1re image clé >= début ; K2 = dernière image clé <= fin (ou fin du fichier)
+        var keys = await GetKeyframesAsync(info, job.Start, job.End) ?? throw new SmartCutException("lecture des images clés impossible");
+        var keyIdx = keys.Select(k => (long)Math.Round(k * fps)).Distinct().OrderBy(x => x).ToList();
+
+        long iK1 = -1, iK2 = -1;
+        foreach (var k in keyIdx) if (k >= iS) { iK1 = k; break; }
+        if (job.End >= info.Duration - half) iK2 = iE;
+        else foreach (var k in keyIdx) if (k <= iE) iK2 = k;
+        if (iK1 < 0 || iK2 < 0 || iK1 >= iK2) throw new SmartCutException("aucun groupe d'images complet dans la sélection");
+
+        long nHead = iK1 - iS, nMid = iK2 - iK1, nTail = iE - iK2;
+        bool audio = job.KeepAudio && info.HasAudio;
+
+        string dir = Path.Combine(Path.GetTempPath(), "VideoCropper_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // --- Étapes
+            var stages = new List<(List<string> Args, double Seconds, double Weight)>();
+            var parts = new List<string>();
+            if (nHead > 0)
+            {
+                string f = Path.Combine(dir, "head.ts");
+                parts.Add(f);
+                stages.Add((EncodeSegmentArgs(info, enc, iS * dt - half, nHead, f), nHead * dt, nHead * 8.0 + 5));
+            }
+            {
+                string f = Path.Combine(dir, "mid.ts");
+                parts.Add(f);
+                stages.Add((CopySegmentArgs(info, iK1 * dt + half, nMid, f), nMid * dt, nMid * 0.5 + 10));
+            }
+            if (nTail > 0)
+            {
+                string f = Path.Combine(dir, "tail.ts");
+                parts.Add(f);
+                stages.Add((EncodeSegmentArgs(info, enc, iK2 * dt - half, nTail, f), nTail * dt, nTail * 8.0 + 5));
+            }
+            string audioFile = Path.Combine(dir, "audio.mka");
+            if (audio)
+                stages.Add((AudioSegmentArgs(info, iS * dt, (iE - iS) * dt, audioFile), (iE - iS) * dt, 20));
+
+            const double finalWeight = 15;
+            double total = stages.Sum(s => s.Weight) + finalWeight, done = 0;
+            foreach (var st in stages)
+            {
+                await RunStageAsync(st.Args, st.Seconds, done / total, (done + st.Weight) / total, progress, ct);
+                done += st.Weight;
+            }
+
+            // --- Assemblage : concat des morceaux vidéo + audio copié + métadonnées du fichier source
+            string list = Path.Combine(dir, "list.txt");
+            File.WriteAllLines(list, parts.Select(p => "file '" + p.Replace('\\', '/').Replace("'", "'\\''") + "'"),
+                new UTF8Encoding(false));
+
+            var fa = StageHeader();
+            fa.AddRange(new[] { "-f", "concat", "-safe", "0", "-i", list });
+            int next = 1;
+            int audioIn = -1;
+            if (audio) { fa.AddRange(new[] { "-i", audioFile }); audioIn = next++; }
+            fa.AddRange(new[] { "-i", info.Path });
+            int metaIn = next;
+            fa.AddRange(new[] { "-map", "0:v:0" });
+            if (audio) fa.AddRange(new[] { "-map", audioIn + ":a" });
+            fa.AddRange(new[] { "-map_metadata", metaIn.ToString(CultureInfo.InvariantCulture) });
+            fa.AddRange(new[] { "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart" });
+            if (info.VCodec == "hevc") fa.AddRange(new[] { "-tag:v", "hvc1" });
+            if (info.CreationTimeUtc is DateTime created)
+                fa.AddRange(new[]
+                {
+                    "-metadata",
+                    "creation_time=" + created.AddSeconds(job.Start).ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture)
+                });
+            fa.Add(job.Output);
+
+            await RunStageAsync(fa, (iE - iS) * dt, done / total, 1.0, progress, ct);
+
+            // --- Vérification : nombre d'images exact
+            long got = await CountVideoPacketsAsync(job.Output);
+            long expected = iE - iS;
+            if (got >= 0 && Math.Abs(got - expected) > 1)
+                throw new SmartCutException($"{got} images obtenues au lieu de {expected}");
+
+            ApplySourceTimestamps(job);
+            progress.Report(1);
+        }
+        catch
+        {
+            TryDelete(job.Output); // échec ou annulation : pas de fichier partiel
+            throw;
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    static List<string> StageHeader() =>
+        new() { "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1" };
+
+    /// <summary>Ré-encode `frames` images à partir de `ss` (même codec que la source, qualité élevée), en MPEG-TS.</summary>
+    static List<string> EncodeSegmentArgs(VideoInfo info, string enc, double ss, long frames, string output)
+    {
+        var a = StageHeader();
+        a.AddRange(new[]
+        {
+            "-ss", Inv(Math.Max(0, ss)), "-i", info.Path,
+            "-map", "0:v:0", "-an", "-frames:v", frames.ToString(CultureInfo.InvariantCulture),
+            "-c:v", enc, "-preset", "medium", "-crf", enc == "libx264" ? "14" : "16",
+            "-pix_fmt", info.PixFmt
+        });
+        if (enc == "libx265") a.AddRange(new[] { "-x265-params", "log-level=error" });
+        if (info.ColorPrimaries != null) a.AddRange(new[] { "-color_primaries", info.ColorPrimaries });
+        if (info.ColorTransfer != null) a.AddRange(new[] { "-color_trc", info.ColorTransfer });
+        if (info.ColorSpace != null) a.AddRange(new[] { "-colorspace", info.ColorSpace });
+        a.AddRange(new[] { "-f", "mpegts", output });
+        return a;
+    }
+
+    /// <summary>Copie `frames` images à partir de l'image clé la plus proche avant `ss`, en MPEG-TS.</summary>
+    static List<string> CopySegmentArgs(VideoInfo info, double ss, long frames, string output)
+    {
+        var a = StageHeader();
+        a.AddRange(new[]
+        {
+            "-ss", Inv(ss), "-i", info.Path,
+            "-map", "0:v:0", "-an", "-c:v", "copy", "-frames:v", frames.ToString(CultureInfo.InvariantCulture),
+            "-f", "mpegts", output
+        });
+        return a;
+    }
+
+    /// <summary>Copie l'audio de la sélection d'un seul tenant (évite les raccords audio entre morceaux vidéo).</summary>
+    static List<string> AudioSegmentArgs(VideoInfo info, double ss, double duration, string output)
+    {
+        var a = StageHeader();
+        a.AddRange(new[]
+        {
+            "-ss", Inv(Math.Max(0, ss)), "-i", info.Path, "-t", Inv(duration),
+            "-map", "0:a", "-vn", "-c:a", "copy", "-f", "matroska", output
+        });
+        return a;
+    }
+
+    static async Task RunStageAsync(IEnumerable<string> args, double expectedSeconds, double from, double to,
+        IProgress<double> progress, CancellationToken ct)
+    {
+        using var p = Process.Start(Psi(FfmpegPath, args))!;
+        var err = new StringBuilder();
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (err) err.AppendLine(e.Data); };
+        p.BeginErrorReadLine();
+        using var reg = ct.Register(() => { try { p.Kill(true); } catch { } });
+
+        string? line;
+        while ((line = await p.StandardOutput.ReadLineAsync()) != null)
+        {
+            if (expectedSeconds > 0 && line.StartsWith("out_time_us=") && long.TryParse(line.AsSpan(12), out var us))
+                progress.Report(from + (to - from) * Math.Clamp(us / 1e6 / expectedSeconds, 0, 1));
+        }
+        await p.WaitForExitAsync();
+
+        ct.ThrowIfCancellationRequested();
+        if (p.ExitCode != 0)
+        {
+            string s; lock (err) s = err.ToString().Trim();
+            throw new SmartCutException("FFmpeg : " + (s.Length > 400 ? s[^400..] : s));
+        }
+        progress.Report(to);
+    }
+
+    static async Task<long> CountVideoPacketsAsync(string file)
+    {
+        var (code, output, _) = await RunAsync(FfprobePath, new[]
+        {
+            "-v", "error", "-select_streams", "v:0", "-count_packets",
+            "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file
+        });
+        return code == 0 && long.TryParse(output.Trim(), out var n) ? n : -1;
+    }
+
     // ---------------------------------------------------------------- Forme d'onde
     /// <summary>
     /// Décode l'audio en mono 8 kHz et en tire un pic d'amplitude toutes les 5 ms. Les données sont écrites

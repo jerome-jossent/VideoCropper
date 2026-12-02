@@ -136,9 +136,6 @@
             <Border Grid.Row="3" Margin="0,10,0,0" Padding="10" BorderBrush="#BBBBBB" BorderThickness="1" CornerRadius="4">
                 <StackPanel>
                     <WrapPanel>
-                        <TextBlock Text="Encodeur :" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <ComboBox x:Name="EncoderBox" Width="300" DisplayMemberPath="Label"
-                                  SelectionChanged="Options_Changed" DropDownClosed="Combo_DropDownClosed" Margin="0,0,16,0"/>
                         <TextBlock Text="Débit :" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <ComboBox x:Name="BitrateModeBox" Width="260" SelectedIndex="0"
                                   SelectionChanged="Options_Changed" DropDownClosed="Combo_DropDownClosed" Margin="0,0,8,0">
