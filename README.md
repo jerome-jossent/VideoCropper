@@ -6,7 +6,7 @@ Recadrage (ROI dessinée à la souris) et découpe temporelle d'une vidéo, via 
 
 ## Prérequis
 - Windows 10/11, SDK .NET 8 (`winget install Microsoft.DotNet.SDK.8`)
-- FFmpeg + ffprobe : `ffmpeg.exe` / `ffprobe.exe` dans un dossier `ffmpeg/` à côté du `.csproj` (copiés à la compilation), à côté de l'exécutable, ou dans le `PATH` (`winget install Gyan.FFmpeg`)
+- FFmpeg + ffprobe [download from https://www.gyan.dev/](https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip) : `ffmpeg.exe` / `ffprobe.exe` dans un dossier `ffmpeg/` à côté du `.csproj` (copiés à la compilation), à côté de l'exécutable, ou dans le `PATH` (`winget install Gyan.FFmpeg`)
 
 ## Utilisation
 1. Ouvrir (ou glisser-déposer) une vidéo.
