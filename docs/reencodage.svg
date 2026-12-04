@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 952" width="940" height="952" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Quand Video Cropper ré-encode, et quelle partie</title>
+<desc>Pour quatre situations d'export, la partie de la vidéo copiée sans perte (vert) et la partie ré-encodée (orange).</desc>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="50" y="38" font-size="22" font-weight="600" fill="#1f2933">Quand l'application ré-encode, et quelle partie</text>
+<rect x="50" y="56" width="18" height="14" rx="3" fill="#2e9e5b"/><text x="76" y="68" font-size="13" fill="#3e4c59">copié sans perte (flux recopié tel quel)</text>
+<rect x="330" y="56" width="18" height="14" rx="3" fill="#e8871e"/><text x="356" y="68" font-size="13" fill="#3e4c59">ré-encodé (même codec que la source)</text>
+<rect x="620" y="56" width="18" height="14" rx="3" fill="#c9ced6"/><text x="646" y="68" font-size="13" fill="#3e4c59">partie retirée</text>
+<line x1="752" y1="55" x2="752" y2="71" stroke="#52606d" stroke-width="1.5"/><text x="760" y="68" font-size="13" fill="#3e4c59">image clé</text>
+<line x1="835" y1="55" x2="835" y2="71" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/><text x="843" y="68" font-size="13" fill="#3e4c59">début / fin</text>
+<rect x="30" y="90" width="880" height="194" rx="8" fill="#f7f8fa" stroke="#e1e5ea"/>
+<text x="50" y="118" font-size="16" font-weight="600" fill="#1f2933">A · Copie sans perte</text>
+<text x="50" y="138" font-size="13" fill="#52606d">Aucune ROI / rotation / redimensionnement — début et fin sur des images clés</text>
+<rect x="50" y="170" width="840" height="16" rx="3" fill="#c9ced6"/>
+<line x1="50" y1="165" x2="50" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="170" y1="165" x2="170" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="290" y1="165" x2="290" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="410" y1="165" x2="410" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="530" y1="165" x2="530" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="650" y1="165" x2="650" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="770" y1="165" x2="770" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="890" y1="165" x2="890" y2="191" stroke="#52606d" stroke-width="1.5"/>
+<line x1="170" y1="158" x2="170" y2="230" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="170" y="153" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">début</text>
+<line x1="770" y1="158" x2="770" y2="230" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="770" y="153" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">fin</text>
+<rect x="170" y="206" width="600" height="30" fill="#2e9e5b"/>
+<line x1="290" y1="206" x2="290" y2="236" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="410" y1="206" x2="410" y2="236" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="530" y1="206" x2="530" y2="236" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="650" y1="206" x2="650" y2="236" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<rect x="403.8" y="212" width="132.4" height="18" rx="3" fill="#2e9e5b"/>
+<text x="470.0" y="226" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">copié sans perte</text>
+<text x="50" y="272" font-size="12" fill="#52606d">Coupe instantanée : rien n'est ré-encodé, aucune perte de qualité.</text>
+<rect x="30" y="296" width="880" height="194" rx="8" fill="#f7f8fa" stroke="#e1e5ea"/>
+<text x="50" y="324" font-size="16" font-weight="600" fill="#1f2933">B · Coupe optimisée (smart cut)</text>
+<text x="50" y="344" font-size="13" fill="#52606d">Aucune ROI / rotation / redimensionnement — début et/ou fin hors image clé</text>
+<rect x="50" y="376" width="840" height="16" rx="3" fill="#c9ced6"/>
+<line x1="50" y1="371" x2="50" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="170" y1="371" x2="170" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="290" y1="371" x2="290" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="410" y1="371" x2="410" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="530" y1="371" x2="530" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="650" y1="371" x2="650" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="770" y1="371" x2="770" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="890" y1="371" x2="890" y2="397" stroke="#52606d" stroke-width="1.5"/>
+<line x1="215" y1="364" x2="215" y2="436" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="215" y="359" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">début</text>
+<line x1="700" y1="364" x2="700" y2="436" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="700" y="359" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">fin</text>
+<rect x="215" y="412" width="75" height="30" fill="#e8871e"/>
+<rect x="290" y="412" width="360" height="30" fill="#2e9e5b"/>
+<rect x="650" y="412" width="50" height="30" fill="#e8871e"/>
+<line x1="290" y1="412" x2="290" y2="442" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="410" y1="412" x2="410" y2="442" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="530" y1="412" x2="530" y2="442" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="650" y1="412" x2="650" y2="442" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<text x="252.5" y="459" font-size="12" font-weight="600" fill="#b8650d" text-anchor="middle">ré-encodé</text>
+<rect x="403.8" y="418" width="132.4" height="18" rx="3" fill="#2e9e5b"/>
+<text x="470.0" y="432" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">copié sans perte</text>
+<text x="675.0" y="459" font-size="12" font-weight="600" fill="#b8650d" text-anchor="middle">ré-encodé</text>
+<text x="50" y="478" font-size="12" fill="#52606d">Seuls [début → 1re image clé] et [dernière image clé → fin] sont ré-encodés. Coupe exacte à l'image près.</text>
+<rect x="30" y="502" width="880" height="194" rx="8" fill="#f7f8fa" stroke="#e1e5ea"/>
+<text x="50" y="530" font-size="16" font-weight="600" fill="#1f2933">C · Ré-encodage complet</text>
+<text x="50" y="550" font-size="13" fill="#52606d">ROI (recadrage), rotation ou redimensionnement — toutes les images sont modifiées</text>
+<rect x="50" y="582" width="840" height="16" rx="3" fill="#c9ced6"/>
+<line x1="50" y1="577" x2="50" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="170" y1="577" x2="170" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="290" y1="577" x2="290" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="410" y1="577" x2="410" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="530" y1="577" x2="530" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="650" y1="577" x2="650" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="770" y1="577" x2="770" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="890" y1="577" x2="890" y2="603" stroke="#52606d" stroke-width="1.5"/>
+<line x1="215" y1="570" x2="215" y2="642" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="215" y="565" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">début</text>
+<line x1="700" y1="570" x2="700" y2="642" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="700" y="565" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">fin</text>
+<rect x="215" y="618" width="485" height="30" fill="#e8871e"/>
+<line x1="290" y1="618" x2="290" y2="648" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="410" y1="618" x2="410" y2="648" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="530" y1="618" x2="530" y2="648" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="650" y1="618" x2="650" y2="648" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<rect x="339.5" y="624" width="236.0" height="18" rx="3" fill="#e8871e"/>
+<text x="457.5" y="638" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">ré-encodé : toute la sélection</text>
+<text x="50" y="684" font-size="12" fill="#52606d">Les images clés n'ont plus d'importance : chaque image est recalculée.</text>
+<rect x="30" y="708" width="880" height="194" rx="8" fill="#f7f8fa" stroke="#e1e5ea"/>
+<text x="50" y="736" font-size="16" font-weight="600" fill="#1f2933">D · Repli automatique du cas B</text>
+<text x="50" y="756" font-size="13" fill="#52606d">Coupe optimisée impossible : rotation dans les métadonnées, codec ≠ H.264 / HEVC, aucun GOP complet, contrôle final en échec</text>
+<rect x="50" y="788" width="840" height="16" rx="3" fill="#c9ced6"/>
+<line x1="50" y1="783" x2="50" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="170" y1="783" x2="170" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="290" y1="783" x2="290" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="410" y1="783" x2="410" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="530" y1="783" x2="530" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="650" y1="783" x2="650" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="770" y1="783" x2="770" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="890" y1="783" x2="890" y2="809" stroke="#52606d" stroke-width="1.5"/>
+<line x1="215" y1="776" x2="215" y2="848" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="215" y="771" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">début</text>
+<line x1="700" y1="776" x2="700" y2="848" stroke="#d64545" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="700" y="771" font-size="12" font-weight="600" fill="#d64545" text-anchor="middle">fin</text>
+<rect x="215" y="824" width="485" height="30" fill="#e8871e"/>
+<line x1="290" y1="824" x2="290" y2="854" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="410" y1="824" x2="410" y2="854" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="530" y1="824" x2="530" y2="854" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<line x1="650" y1="824" x2="650" y2="854" stroke="#ffffff" stroke-opacity="0.6" stroke-width="1.2"/>
+<rect x="339.5" y="830" width="236.0" height="18" rx="3" fill="#e8871e"/>
+<text x="457.5" y="844" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">ré-encodé : toute la sélection</text>
+<text x="50" y="890" font-size="12" fill="#52606d">L'application bascule seule sur un ré-encodage complet et le signale à la fin de l'export.</text>
+<text x="50" y="934" font-size="13" fill="#3e4c59">Dans tous les cas, l'audio est copié tel quel (jamais ré-encodé).</text>
+</svg>

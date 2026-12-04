@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -38,6 +39,7 @@ public class TimelineBar : FrameworkElement
     static readonly Pen PlayPen = Frozen(new Pen(RedBrush, 2));
     static readonly Pen StartPen = Frozen(new Pen(GreenBrush, 2));
     static readonly Pen ViewPen = Frozen(new Pen(Brushes.White, 1));
+    static readonly Pen KeyPen = Frozen(new Pen(Br(0xFF, 0xD5, 0x00, 235), 1));
     static readonly double[] Steps =
         { 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200 };
 
@@ -65,6 +67,23 @@ public class TimelineBar : FrameworkElement
 
     /// <summary>À appeler quand de nouvelles données de forme d'onde sont disponibles.</summary>
     public void RefreshWaveform() => InvalidateVisual();
+
+    double[] _keys = Array.Empty<double>();
+
+    /// <summary>Début et longueur (secondes) de la portion visible de la timeline.</summary>
+    public double ViewStart => _viewStart;
+    public double ViewLength => _viewLen;
+
+    /// <summary>Déclenché quand la portion visible change (zoom, défilement, nouvelle vidéo).</summary>
+    public event EventHandler? ViewChanged;
+    void RaiseView() => ViewChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Images clés connues (triées), dessinées en traits jaunes quand elles sont assez espacées.</summary>
+    public void SetKeyframes(IReadOnlyList<double> keys)
+    {
+        _keys = keys.ToArray();
+        InvalidateVisual();
+    }
 
     /// <summary>Vrai pendant un glissement de la tête de lecture (et non d'un repère début/fin).</summary>
     public bool IsScrubbingPlayhead => _drag == Drag.Scrub;
@@ -105,6 +124,7 @@ public class TimelineBar : FrameworkElement
         _start = 0;
         _end = _duration;
         InvalidateVisual();
+        RaiseView();
     }
 
     /// <summary>Met à jour la plage sans déclencher d'événement.</summary>
@@ -120,6 +140,7 @@ public class TimelineBar : FrameworkElement
         _viewStart = 0;
         _viewLen = Math.Max(0.001, _duration);
         InvalidateVisual();
+        RaiseView();
     }
 
     // ------------------------------------------------------------ Vue
@@ -142,6 +163,7 @@ public class TimelineBar : FrameworkElement
         else if (t > _viewStart + _viewLen) _viewStart = t - 0.9 * _viewLen;
         else return;
         ClampView();
+        RaiseView();
     }
 
     double TrackTop => RulerH;
@@ -163,6 +185,7 @@ public class TimelineBar : FrameworkElement
         if (r > l) dc.DrawRectangle(SelBrush, null, new Rect(l, top, r - l, Math.Max(0, bottom - top)));
 
         DrawWaveform(dc, w, top, bottom);
+        DrawKeyframes(dc, w, top, bottom);
         DrawRuler(dc, w, top);
 
         // Repères début / fin
@@ -185,6 +208,30 @@ public class TimelineBar : FrameworkElement
         }
 
         DrawOverview(dc, w, h);
+    }
+
+    /// <summary>Traits verticaux jaunes sur les images clés visibles (rien si trop serrés pour être lisibles).</summary>
+    void DrawKeyframes(DrawingContext dc, double w, double top, double bottom)
+    {
+        var keys = _keys;
+        if (keys.Length == 0 || _duration <= 0) return;
+
+        double end = _viewStart + _viewLen;
+        int lo = Array.BinarySearch(keys, _viewStart);
+        if (lo < 0) lo = ~lo;
+        int hi = lo;
+        while (hi < keys.Length && keys[hi] <= end) hi++;
+        int count = hi - lo;
+        if (count == 0) return;
+
+        double pps = w / _viewLen;
+        if (count > 1 && (keys[hi - 1] - keys[lo]) / (count - 1) * pps < 2) return; // vue trop large
+
+        for (int i = lo; i < hi; i++)
+        {
+            double x = Math.Floor(X(keys[i])) + 0.5;
+            dc.DrawLine(KeyPen, new Point(x, top), new Point(x, bottom));
+        }
     }
 
     /// <summary>Niveau d'affichage 0..1 d'un pic (échelle en dB, de -54 dB à 0 dB).</summary>
@@ -391,6 +438,7 @@ public class TimelineBar : FrameworkElement
                     _viewStart = _panOrigStart - (p.X - _panOrigPoint.X) / ActualWidth * _viewLen;
                     ClampView();
                     InvalidateVisual();
+                    RaiseView();
                 }
                 break;
             default:
@@ -439,6 +487,7 @@ public class TimelineBar : FrameworkElement
         _viewStart = t - _viewLen / 2;
         ClampView();
         InvalidateVisual();
+        RaiseView();
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -458,6 +507,7 @@ public class TimelineBar : FrameworkElement
         }
         ClampView();
         InvalidateVisual();
+        RaiseView();
         e.Handled = true;
     }
 

@@ -4,7 +4,7 @@
         xmlns:ctl="clr-namespace:VideoCropper.Controls"
         Title="Video Cropper" Icon="Images/VideoCropper.ico" Width="1280" Height="940" MinWidth="950" MinHeight="760"
         AllowDrop="True" Drop="Window_Drop"
-        PreviewKeyDown="Window_PreviewKeyDown" PreviewMouseDown="Window_PreviewMouseDown">
+        PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp" PreviewMouseDown="Window_PreviewMouseDown">
     <Window.TaskbarItemInfo>
         <TaskbarItemInfo x:Name="TaskbarInfo"/>
     </Window.TaskbarItemInfo>
@@ -24,6 +24,8 @@
 
             <!-- Barre d'ouverture -->
             <DockPanel Grid.Row="0">
+                <Button DockPanel.Dock="Right" Content="❓ Aide" Margin="12,0,0,0" Padding="10,3"
+                        Click="Help_Click" ToolTip="Mode d'emploi, raccourcis et fonctionnement de l'export (F1)"/>
                 <TextBlock x:Name="InfoText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                            Text="Aucune vidéo chargée (Ctrl+O pour ouvrir un fichier)"/>
             </DockPanel>
@@ -77,10 +79,10 @@
                         <Image Source="Images/VideoCropper_deb.png" Style="{StaticResource IconImage}"/>
                     </Button>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border x:Name="JogZone" BorderBrush="#ADADAD" BorderThickness="1" CornerRadius="3"
+                        <Border x:Name="JogZone" BorderBrush="#ADADAD" BorderThickness="2" CornerRadius="3"
                                 Padding="18,5" Margin="0,0,8,0" Cursor="Hand"
                                 MouseDown="Jog_MouseDown" MouseUp="Jog_MouseUp"
-                                ToolTip="Clic gauche : image suivante (maintenu : lecture)&#10;Clic droit : image précédente (maintenu : rembobinage)">
+                                ToolTip="Clic gauche : image suivante (maintenu : lecture)&#10;Clic droit : image précédente (maintenu : rembobinage)&#10;Avec Ctrl : image clé suivante / précédente (maintenu : répété)&#10;Cadre jaune : l'image affichée est une image clé">
                             <Border.Style>
                                 <Style TargetType="Border">
                                     <Setter Property="Background" Value="#EDEDED"/>
@@ -94,7 +96,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="◀  Image  ▶" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="JogText" Text="◀  Image  ▶" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <Button x:Name="PlayBtn" Content="▶ Lecture" MinWidth="100" Click="Play_Click"
                                 ToolTip="Lecture / pause (Espace)"/>
@@ -132,75 +134,79 @@
                 </DockPanel>
             </StackPanel>
 
-            <!-- Options d'export -->
-            <Border Grid.Row="3" Margin="0,10,0,0" Padding="10" BorderBrush="#BBBBBB" BorderThickness="1" CornerRadius="4">
-                <StackPanel>
-                    <WrapPanel>
-                        <TextBlock Text="Débit :" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <ComboBox x:Name="BitrateModeBox" Width="260" SelectedIndex="0"
-                                  SelectionChanged="Options_Changed" DropDownClosed="Combo_DropDownClosed" Margin="0,0,8,0">
-                            <ComboBoxItem Content="Proportionnel à la surface de la ROI"/>
-                            <ComboBoxItem Content="Identique à la source"/>
-                            <ComboBoxItem Content="Personnalisé (Mbps)"/>
-                            <ComboBoxItem Content="Qualité constante (CRF)"/>
-                        </ComboBox>
-                        <TextBox x:Name="ValueBox" Width="60" Text="20" VerticalContentAlignment="Center"
-                                 TextChanged="ValueBox_TextChanged" KeyDown="Field_KeyDown" Visibility="Collapsed"/>
-                        <TextBlock x:Name="ValueLabel" VerticalAlignment="Center" Margin="6,0,16,0" Visibility="Collapsed"/>
-                        <CheckBox x:Name="AudioCheck" Content="Conserver l'audio" IsChecked="True"
-                                  VerticalAlignment="Center" Focusable="False"/>
-                    </WrapPanel>
 
-                    <WrapPanel Margin="0,10,0,0">
-                        <TextBlock Text="Rotation :" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <ComboBox x:Name="RotationBox" Width="190" SelectedIndex="0" Margin="0,0,24,0"
-                                  SelectionChanged="Rotation_Changed" DropDownClosed="Combo_DropDownClosed">
-                            <ComboBoxItem Content="Aucune"/>
-                            <ComboBoxItem Content="90° (sens horaire)"/>
-                            <ComboBoxItem Content="180°"/>
-                            <ComboBoxItem Content="-90° (sens anti-horaire)"/>
-                        </ComboBox>
-                        <TextBlock Text="Redimensionner :" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <ComboBox x:Name="ResizeBox" Width="150" SelectedIndex="0" Margin="0,0,10,0"
-                                  SelectionChanged="Resize_Changed" DropDownClosed="Combo_DropDownClosed">
-                            <ComboBoxItem Content="Taille d'origine"/>
-                            <ComboBoxItem Content="75 %"/>
-                            <ComboBoxItem Content="50 %"/>
-                            <ComboBoxItem Content="25 %"/>
-                            <ComboBoxItem Content="Personnalisée"/>
-                        </ComboBox>
-                        <TextBlock Text="Largeur" VerticalAlignment="Center"/>
-                        <TextBox x:Name="OutWBox" Width="64" Margin="4,0,6,0" VerticalContentAlignment="Center"
-                                 LostFocus="OutW_LostFocus" KeyDown="Field_KeyDown"/>
-                        <TextBlock Text="×" VerticalAlignment="Center"/>
-                        <TextBlock Text="Hauteur" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                        <TextBox x:Name="OutHBox" Width="64" Margin="4,0,8,0" VerticalContentAlignment="Center"
-                                 LostFocus="OutH_LostFocus" KeyDown="Field_KeyDown"/>
-                        <TextBlock Text="(ratio conservé)" Foreground="Gray" VerticalAlignment="Center"/>
-                    </WrapPanel>
+            <Expander  Grid.Row="3" Margin="0,10,0,0" Padding="10" x:Name="AdvancedExpander" Header="Plus d'options d'export (débit, audio, rotation, taille)"
+                               IsExpanded="False"
+                              Expanded="Expander_Toggled" Collapsed="Expander_Toggled">
+                <!-- Recadrage (ROI) ; les autres paramètres d'export sont repliés par défaut -->
+                <Border BorderBrush="#BBBBBB" Margin="0,-10,0,0" BorderThickness="1" CornerRadius="4">
+                    <StackPanel Margin="10,0,0,0" >
+                        <WrapPanel>
+                            <TextBlock Text="ROI (pixels de l'image affichée) :" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBlock Text="X" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RoiXBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
+                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
+                            <TextBlock Text="Y" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RoiYBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
+                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
+                            <TextBlock Text="Largeur" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RoiWBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
+                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
+                            <TextBlock Text="Hauteur" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RoiHBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
+                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
+                            <Button Content="Effacer la ROI" Click="ClearRoi_Click" Margin="0,0,16,0"/>
+                            <TextBlock x:Name="TargetText" VerticalAlignment="Center"/>
+                        </WrapPanel>
 
-                    <WrapPanel Margin="0,10,0,0">
-                        <TextBlock Text="ROI (pixels de l'image affichée) :" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                        <TextBlock Text="X" VerticalAlignment="Center"/>
-                        <TextBox x:Name="RoiXBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
-                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
-                        <TextBlock Text="Y" VerticalAlignment="Center"/>
-                        <TextBox x:Name="RoiYBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
-                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
-                        <TextBlock Text="Largeur" VerticalAlignment="Center"/>
-                        <TextBox x:Name="RoiWBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
-                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
-                        <TextBlock Text="Hauteur" VerticalAlignment="Center"/>
-                        <TextBox x:Name="RoiHBox" Width="64" Margin="4,0,12,0" VerticalContentAlignment="Center"
-                                 LostFocus="RoiField_LostFocus" KeyDown="Field_KeyDown"/>
-                        <Button Content="Effacer la ROI" Click="ClearRoi_Click" Margin="0,0,16,0"/>
-                        <TextBlock x:Name="TargetText" VerticalAlignment="Center"/>
-                    </WrapPanel>
+                        <StackPanel Margin="0,10,0,0">
+                            <WrapPanel>
+                                <TextBlock Text="Débit :" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="BitrateModeBox" Width="260" SelectedIndex="0"
+                                          SelectionChanged="Options_Changed" DropDownClosed="Combo_DropDownClosed" Margin="0,0,8,0">
+                                    <ComboBoxItem Content="Proportionnel à la surface de la ROI"/>
+                                    <ComboBoxItem Content="Identique à la source"/>
+                                    <ComboBoxItem Content="Personnalisé (Mbps)"/>
+                                    <ComboBoxItem Content="Qualité constante (CRF)"/>
+                                </ComboBox>
+                                <TextBox x:Name="ValueBox" Width="60" Text="20" VerticalContentAlignment="Center"
+                                         TextChanged="ValueBox_TextChanged" KeyDown="Field_KeyDown" Visibility="Collapsed"/>
+                                <TextBlock x:Name="ValueLabel" VerticalAlignment="Center" Margin="6,0,16,0" Visibility="Collapsed"/>
+                                <CheckBox x:Name="AudioCheck" Content="Conserver l'audio" IsChecked="True"
+                                          VerticalAlignment="Center" Focusable="False"/>
+                            </WrapPanel>
 
-                    <TextBlock Foreground="Gray" Margin="0,8,0,0" TextWrapping="Wrap"
-                               Text="Dessinez la ROI à la souris sur l'image (un clic simple l'efface) ou saisissez ses valeurs. Sans ROI, la découpe se fait sans ré-encodage ; avec une ROI, la vidéo est ré-encodée. Molette = zoom (image et timeline), clic droit ou milieu + glisser = déplacer la vue, clic droit simple sur la timeline = menu début/fin. Zone ◀ Image ▶ : clic gauche = image suivante (maintenu = lecture), clic droit = image précédente (maintenu = rembobinage à vitesse réelle, image moins fluide). Raccourcis : Espace = lecture/pause, ←/→ image par image (Maj = 1 s), I = début, O = fin."/>
-                </StackPanel>
-            </Border>
+                            <WrapPanel Margin="0,10,0,0">
+                                <TextBlock Text="Rotation :" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="RotationBox" Width="190" SelectedIndex="0" Margin="0,0,24,0"
+                                          SelectionChanged="Rotation_Changed" DropDownClosed="Combo_DropDownClosed">
+                                    <ComboBoxItem Content="Aucune"/>
+                                    <ComboBoxItem Content="90° (sens horaire)"/>
+                                    <ComboBoxItem Content="180°"/>
+                                    <ComboBoxItem Content="-90° (sens anti-horaire)"/>
+                                </ComboBox>
+                                <TextBlock Text="Redimensionner :" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="ResizeBox" Width="150" SelectedIndex="0" Margin="0,0,10,0"
+                                          SelectionChanged="Resize_Changed" DropDownClosed="Combo_DropDownClosed">
+                                    <ComboBoxItem Content="Taille d'origine"/>
+                                    <ComboBoxItem Content="75 %"/>
+                                    <ComboBoxItem Content="50 %"/>
+                                    <ComboBoxItem Content="25 %"/>
+                                    <ComboBoxItem Content="Personnalisée"/>
+                                </ComboBox>
+                                <TextBlock Text="Largeur" VerticalAlignment="Center"/>
+                                <TextBox x:Name="OutWBox" Width="64" Margin="4,0,6,0" VerticalContentAlignment="Center"
+                                         LostFocus="OutW_LostFocus" KeyDown="Field_KeyDown"/>
+                                <TextBlock Text="×" VerticalAlignment="Center"/>
+                                <TextBlock Text="Hauteur" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <TextBox x:Name="OutHBox" Width="64" Margin="4,0,8,0" VerticalContentAlignment="Center"
+                                         LostFocus="OutH_LostFocus" KeyDown="Field_KeyDown"/>
+                                <TextBlock Text="(ratio conservé)" Foreground="Gray" VerticalAlignment="Center"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Expander>
         </Grid>
 
         <!-- Progression + Exporter / Annuler -->

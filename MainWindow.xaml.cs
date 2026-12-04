@@ -52,6 +52,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Roi.RoiChanged += OnRoiChanged;
+        Timeline.ViewChanged += (_, _) => OnTimelineViewChanged();
+        Deactivated += (_, _) => { UpdateJogLabel(); if (_jogDir != 0) EndJog(); };
         Roi.ZoomChanged += (_, _) => ZoomText.Text = Roi.Zoom > 1.01 ? $"Zoom ×{Roi.Zoom:0.#}" : "";
 
         // Clic / glissement sur la timeline pendant la lecture : la lecture reprend à la nouvelle position au relâchement
@@ -76,6 +78,7 @@ public partial class MainWindow : Window
             if (_info == null) return;
             UpdateTimeline();
             RequestFrame(); // sans effet pendant la lecture
+            ScheduleKeyIndicator();
         };
         Timeline.RangeChanged += (_, _) =>
         {
@@ -84,7 +87,7 @@ public partial class MainWindow : Window
             UpdateTimeline();
         };
 
-        Closed += (_, _) => { _playCts?.Cancel(); _audio?.Dispose(); _waveCts?.Cancel(); };
+        Closed += (_, _) => { _playCts?.Cancel(); _audio?.Dispose(); _waveCts?.Cancel(); _keyViewCts?.Cancel(); _keyIndCts?.Cancel(); _keyLoadCts?.Cancel(); };
 
         Loaded += async (_, _) =>
         {
@@ -165,10 +168,12 @@ public partial class MainWindow : Window
         Roi.Aspect = (double)EffW / EffH;
         Roi.ClearRoi();
 
+        ResetKeyframes();
         Timeline.Configure(info.Duration, info.Fps);
         _waveCts?.Cancel();
         Timeline.Waveform = null;
         if (info.HasAudio) _ = LoadWaveformAsync(info);
+        _ = LoadAllKeyframesAsync(info);
         _start = 0;
         _end = info.Duration;
 
@@ -217,6 +222,196 @@ public partial class MainWindow : Window
             }
         }
         finally { _extracting = false; }
+    }
+
+    // ================================================================ Images clés
+    // Chargées par ffprobe uniquement sur la zone visible de la timeline (et autour de la position courante),
+    // car il faut lire les paquets vidéo de l'intervalle. Affichées en traits jaunes sur la timeline, cadre jaune
+    // sur la zone jog quand l'image affichée est une image clé, navigation avec Ctrl.
+    const double KeyframeMaxView = 180;                      // au-delà : traits illisibles et lecture trop longue
+    readonly List<double> _keys = new();                     // images clés connues, triées
+    readonly List<(double A, double B)> _keyRanges = new(); // intervalles entièrement chargés
+    readonly SemaphoreSlim _jumpLock = new(1, 1);
+    CancellationTokenSource? _keyViewCts, _keyIndCts, _keyLoadCts;
+    static readonly Brush JogBorderNormal = new SolidColorBrush(Color.FromRgb(0xAD, 0xAD, 0xAD));
+    static readonly Brush JogBorderKey = new SolidColorBrush(Color.FromRgb(0xFF, 0xC8, 0x00));
+
+    static bool CtrlDown => Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
+
+    void ResetKeyframes()
+    {
+        _keyViewCts?.Cancel();
+        _keyIndCts?.Cancel();
+        _keyLoadCts?.Cancel();
+        _keys.Clear();
+        _keyRanges.Clear();
+        Timeline.SetKeyframes(Array.Empty<double>());
+        UpdateKeyIndicator();
+    }
+
+    /// <summary>
+    /// Charge TOUTES les images clés dès l'ouverture.
+    /// MP4 / MOV : lecture directe de la table d'index du fichier (instantanée, même sur plusieurs Go).
+    /// Autres conteneurs : parcours progressif avec ffprobe par tranches de 2 minutes (les traits apparaissent au fur et à mesure).
+    /// </summary>
+    async Task LoadAllKeyframesAsync(VideoInfo info)
+    {
+        _keyLoadCts?.Cancel();
+        var cts = _keyLoadCts = new CancellationTokenSource();
+        try
+        {
+            var all = await Task.Run(() => Mp4KeyframeReader.Read(info.Path));
+            if (cts.IsCancellationRequested || _info != info) return;
+
+            if (all != null && all.Count > 0)
+            {
+                _keys.Clear();
+                _keys.AddRange(all.OrderBy(k => k));
+                _keyRanges.Clear();
+                _keyRanges.Add((0, info.Duration + 1)); // tout est connu : plus aucune lecture nécessaire
+                Timeline.SetKeyframes(_keys);
+                UpdateKeyIndicator();
+                return;
+            }
+
+            for (double a = 0; a < info.Duration; a += 120)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                await EnsureKeyframesAsync(a, Math.Min(info.Duration, a + 120), cts.Token);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { /* sans importance : pas de traits jaunes */ }
+    }
+
+    bool KeysCovered(double a, double b) => _keyRanges.Any(r => r.A <= a + 1e-6 && r.B >= b - 1e-6);
+
+    void AddKey(double k)
+    {
+        int i = _keys.BinarySearch(k);
+        if (i >= 0) return;
+        i = ~i;
+        if (i > 0 && Math.Abs(_keys[i - 1] - k) < 1e-4) return;
+        if (i < _keys.Count && Math.Abs(_keys[i] - k) < 1e-4) return;
+        _keys.Insert(i, k);
+    }
+
+    /// <summary>S'assure que les images clés de [a, b] sont connues (ne lit que ce qui manque d'un seul tenant).</summary>
+    async Task EnsureKeyframesAsync(double a, double b, CancellationToken ct)
+    {
+        var info = _info;
+        if (info == null) return;
+        a = Math.Max(0, a);
+        b = Math.Min(info.Duration, b);
+        if (b <= a || KeysCovered(a, b)) return;
+
+        var list = await FfmpegService.GetKeyframesInRangeAsync(info, a, b, ct);
+        if (list == null || _info != info) return;
+
+        foreach (var k in list)
+            if (k >= a - 1e-6 && k <= b + 1e-6) AddKey(k);
+
+        _keyRanges.Add((a, b));
+        _keyRanges.Sort((x, y) => x.A.CompareTo(y.A));
+        for (int i = 0; i + 1 < _keyRanges.Count;)
+        {
+            if (_keyRanges[i + 1].A <= _keyRanges[i].B + 1e-6)
+            {
+                _keyRanges[i] = (_keyRanges[i].A, Math.Max(_keyRanges[i].B, _keyRanges[i + 1].B));
+                _keyRanges.RemoveAt(i + 1);
+            }
+            else i++;
+        }
+        Timeline.SetKeyframes(_keys);
+    }
+
+    // Zoom / défilement de la timeline : on charge les images clés de la zone visible (si elle est assez étroite)
+    async void OnTimelineViewChanged()
+    {
+        _keyViewCts?.Cancel();
+        var cts = _keyViewCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(350, cts.Token);
+            if (_info == null) return;
+            double len = Timeline.ViewLength;
+            if (len > KeyframeMaxView) return;
+            double margin = len * 0.25;
+            await EnsureKeyframesAsync(Timeline.ViewStart - margin, Timeline.ViewStart + len + margin, cts.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch { /* sans importance : pas de traits jaunes */ }
+    }
+
+    // Cadre jaune sur la zone jog quand l'image affichée est une image clé
+    void UpdateKeyIndicator()
+    {
+        bool on = _info != null && _keys.Any(k => Math.Abs(k - Timeline.Value) <= 0.5 / _info.Fps);
+        JogZone.BorderBrush = on ? JogBorderKey : JogBorderNormal;
+    }
+
+    async void ScheduleKeyIndicator()
+    {
+        UpdateKeyIndicator(); // immédiat, d'après ce qui est déjà connu
+        if (_info == null || _playing || _dragging) return;
+
+        _keyIndCts?.Cancel();
+        var cts = _keyIndCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(250, cts.Token);
+            double t = Timeline.Value;
+            await EnsureKeyframesAsync(t - 10, t + 10, cts.Token);
+            UpdateKeyIndicator();
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    void UpdateJogLabel() => JogText.Text = CtrlDown ? "◀  Image clé  ▶" : "◀  Image  ▶";
+
+    /// <summary>Image clé suivante (dir &gt; 0) ou précédente (dir &lt; 0) par rapport à la position courante.</summary>
+    async Task JumpKeyframeAsync(int dir)
+    {
+        if (_info == null) return;
+        await _jumpLock.WaitAsync(); // les sauts s'enchaînent l'un après l'autre
+        try
+        {
+            if (_info == null) return;
+            StopPlayback();
+            double? target = await FindKeyframeAsync(Timeline.Value, dir);
+            if (target is double k) Timeline.Value = Math.Clamp(k, 0, Timeline.Maximum);
+        }
+        catch (Exception ex) { Status.Text = "Images clés : " + ex.Message; }
+        finally { _jumpLock.Release(); }
+    }
+
+    async Task<double?> FindKeyframeAsync(double t, int dir)
+    {
+        if (_info == null) return null;
+        double eps = 0.5 / _info.Fps, dur = _info.Duration, reach = 30;
+        for (int attempt = 0; attempt < 4; attempt++, reach *= 3)
+        {
+            double a = dir > 0 ? t : Math.Max(0, t - reach);
+            double b = dir > 0 ? Math.Min(dur, t + reach) : t + eps;
+            await EnsureKeyframesAsync(a, b, CancellationToken.None);
+
+            double? found = null;
+            if (dir > 0)
+            {
+                foreach (var k in _keys)
+                    if (k > t + eps && k <= b) { found = k; break; }
+            }
+            else
+            {
+                for (int i = _keys.Count - 1; i >= 0; i--)
+                    if (_keys[i] < t - eps && _keys[i] >= a) { found = _keys[i]; break; }
+            }
+            if (found != null) return found;
+            if (dir > 0 && b >= dur) return null;
+            if (dir < 0 && a <= 0) return null;
+        }
+        return null;
     }
 
     // ================================================================ Forme d'onde
@@ -369,25 +564,57 @@ public partial class MainWindow : Window
     int _jogDir;                       // 0 = inactif, 1 = avant (gauche), -1 = arrière (droit)
     bool _jogHolding;
     CancellationTokenSource? _jogHoldCts;
+    Key _jogKey;                       // touche ←/→ à l'origine du jog en cours (Key.None = souris)
 
     async void Jog_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_info == null || _jogDir != 0) return;
         if (e.ChangedButton != MouseButton.Left && e.ChangedButton != MouseButton.Right) return;
 
-        _jogDir = e.ChangedButton == MouseButton.Left ? 1 : -1;
+        _jogKey = Key.None;
         JogZone.CaptureMouse();
         JogZone.LostMouseCapture -= Jog_LostCapture;
         JogZone.LostMouseCapture += Jog_LostCapture;
         e.Handled = true;
 
-        Step(_jogDir, false); // réaction immédiate : une image
+        await BeginJogAsync(e.ChangedButton == MouseButton.Left ? 1 : -1);
+    }
 
+    /// <summary>
+    /// Comportement commun à la zone jog (souris) et aux flèches ←/→ (clavier) :
+    ///   dir = +1 (clic gauche / →) : 1 image ; maintenu : lecture jusqu'au relâchement
+    ///   dir = -1 (clic droit / ←)  : 1 image en arrière ; maintenu : rembobinage jusqu'au relâchement
+    ///   avec Ctrl : image clé suivante / précédente ; maintenu : sauts répétés
+    /// Se termine par EndJog() au relâchement.
+    /// </summary>
+    async Task BeginJogAsync(int dir)
+    {
+        if (_info == null || _jogDir != 0) return;
+        _jogDir = dir;
+        bool keyMode = CtrlDown; // Ctrl : on navigue d'image clé en image clé
         var cts = _jogHoldCts = new CancellationTokenSource();
+
+        // Réaction immédiate : une image (ou une image clé avec Ctrl)
+        if (keyMode) _ = JumpKeyframeAsync(dir);
+        else Step(dir, false);
+
         try { await Task.Delay(JogHoldMs, cts.Token); }
         catch (OperationCanceledException) { return; } // relâché avant : simple clic
 
         if (_jogDir == 0 || _info == null) return;
+
+        if (keyMode)
+        {
+            // Maintenu avec Ctrl : sauts d'image clé répétés tant que le bouton est enfoncé
+            while (_jogDir != 0 && !cts.IsCancellationRequested)
+            {
+                await JumpKeyframeAsync(dir);
+                try { await Task.Delay(180, cts.Token); }
+                catch (OperationCanceledException) { break; }
+            }
+            return;
+        }
+
         _jogHolding = true;
         if (_jogDir > 0)
         {
@@ -550,12 +777,49 @@ public partial class MainWindow : Window
 
     void Combo_DropDownClosed(object? sender, EventArgs e) => Focus(); // rend l'Espace à la lecture
 
+    // Déplier / replier « Plus d'options » : le focus revient à la fenêtre (sinon Espace basculerait l'Expander au lieu de lancer la lecture)
+    void Expander_Toggled(object sender, RoutedEventArgs e) => Focus();
+
+    // ================================================================ Aide
+    HelpWindow? _help;
+
+    /// <summary>Ouvre la page d'aide (une seule instance : si elle est déjà ouverte, elle repasse au premier plan).</summary>
+    void Help_Click(object? sender = null, RoutedEventArgs? e = null)
+    {
+        if (_help != null)
+        {
+            if (_help.WindowState == WindowState.Minimized) _help.WindowState = WindowState.Normal;
+            _help.Activate();
+            return;
+        }
+        _help = new HelpWindow { Owner = this };
+        _help.Closed += (_, _) => _help = null;
+        _help.Show();
+    }
+
     // ================================================================ Clavier / focus
+    void Window_PreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.LeftCtrl or Key.RightCtrl) UpdateJogLabel();
+        if (_jogDir != 0 && _jogKey != Key.None && e.Key == _jogKey)
+        {
+            EndJog(); // flèche relâchée : fin de la lecture / du rembobinage
+            e.Handled = true;
+        }
+    }
+
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.LeftCtrl or Key.RightCtrl) UpdateJogLabel();
         if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)
         {
             Open_Click(this, e);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F1)
+        {
+            Help_Click();
             e.Handled = true;
             return;
         }
@@ -564,8 +828,20 @@ public partial class MainWindow : Window
         switch (e.Key)
         {
             case Key.Space: TogglePlay(); break;
-            case Key.Left: Step(-1, shift); break;
-            case Key.Right: Step(1, shift); break;
+            case Key.Left:
+            case Key.Right:
+            {
+                int dir = e.Key == Key.Right ? 1 : -1;
+                if (shift && !CtrlDown) Step(dir, true); // Maj : 1 seconde (répété par le clavier)
+                else if (!e.IsRepeat && _jogDir == 0)
+                {
+                    // Comme un clic sur la zone jog : appui = 1 image (1 image clé avec Ctrl),
+                    // maintenu = lecture (→) ou rembobinage (←) jusqu'au relâchement
+                    _jogKey = e.Key;
+                    _ = BeginJogAsync(dir);
+                }
+                break;
+            }
             case Key.I: SetStart_Click(); break;
             case Key.O: SetEnd_Click(); break;
             default: return;

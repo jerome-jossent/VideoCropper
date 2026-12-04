@@ -282,6 +282,12 @@ public static class FfmpegService
         });
         if (code != 0) return null;
 
+        return ParseKeyframeOutput(output);
+    }
+
+    /// <summary>Extrait les images clés (temps relatifs, comme -ss) de la sortie CSV de ffprobe (pts_time,flags + start_time).</summary>
+    static List<double> ParseKeyframeOutput(string output)
+    {
         double offset = 0;                 // start_time du conteneur : ffprobe donne des pts bruts, FFmpeg -ss est relatif
         var keys = new List<double>();
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -297,6 +303,28 @@ public static class FfmpegService
                 keys.Add(t);
         }
         return keys.Select(k => k - offset).ToList();
+    }
+
+    /// <summary>
+    /// Images clés (temps relatifs) dans [from, to] : ffprobe ne lit que cet intervalle. Annulable (le processus est tué).
+    /// Null si ffprobe échoue.
+    /// </summary>
+    public static async Task<List<double>?> GetKeyframesInRangeAsync(VideoInfo info, double from, double to, CancellationToken ct)
+    {
+        using var p = Process.Start(Psi(FfprobePath, new[]
+        {
+            "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "packet=pts_time,flags:format=start_time",
+            "-of", "csv=p=0",
+            "-read_intervals", $"{Inv(Math.Max(0, from))}%+{Inv(Math.Max(0.1, to - from))}",
+            info.Path
+        }))!;
+        using var reg = ct.Register(() => { try { p.Kill(true); } catch { } });
+        _ = p.StandardError.ReadToEndAsync();
+        string output = await p.StandardOutput.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        ct.ThrowIfCancellationRequested();
+        return p.ExitCode == 0 ? ParseKeyframeOutput(output) : null;
     }
 
     /// <summary>
@@ -426,6 +454,11 @@ public static class FfmpegService
             if (got >= 0 && Math.Abs(got - expected) > 1)
                 throw new SmartCutException($"{got} images obtenues au lieu de {expected}");
 
+            // Garde-fou synchro : l'audio et la vidéo doivent avoir la même durée (à une trame audio près).
+            // Un écart signale un son décalé : on laisse l'appelant retomber sur un ré-encodage complet.
+            if (audio && await ReadStreamDurationsAsync(job.Output) is { } d && Math.Abs(d.Video - d.Audio) > 0.25)
+                throw new SmartCutException($"audio et vidéo désynchronisés (durées {d.Video:0.00} s / {d.Audio:0.00} s)");
+
             ApplySourceTimestamps(job);
             progress.Report(1);
         }
@@ -475,14 +508,19 @@ public static class FfmpegService
         return a;
     }
 
-    /// <summary>Copie l'audio de la sélection d'un seul tenant (évite les raccords audio entre morceaux vidéo).</summary>
+    /// <summary>
+    /// Copie l'audio de la sélection d'un seul tenant (évite les raccords audio entre morceaux vidéo).
+    /// « -copypriorss 0 » est indispensable : en copie, FFmpeg conserve par défaut les paquets audio situés AVANT
+    /// le point de départ (timestamps négatifs). Le « make_zero » de l'assemblage final les rendrait alors audibles
+    /// et le son arriverait en avance sur l'image (jusqu'à ~0,5 s quand le début n'est pas une image clé).
+    /// </summary>
     static List<string> AudioSegmentArgs(VideoInfo info, double ss, double duration, string output)
     {
         var a = StageHeader();
         a.AddRange(new[]
         {
             "-ss", Inv(Math.Max(0, ss)), "-i", info.Path, "-t", Inv(duration),
-            "-map", "0:a", "-vn", "-c:a", "copy", "-f", "matroska", output
+            "-map", "0:a", "-vn", "-c:a", "copy", "-copypriorss", "0", "-f", "matroska", output
         });
         return a;
     }
@@ -511,6 +549,27 @@ public static class FfmpegService
             throw new SmartCutException("FFmpeg : " + (s.Length > 400 ? s[^400..] : s));
         }
         progress.Report(to);
+    }
+
+    /// <summary>Durées (secondes) du flux vidéo et du flux audio d'un fichier, ou null si ffprobe échoue / flux absent.</summary>
+    static async Task<(double Video, double Audio)?> ReadStreamDurationsAsync(string file)
+    {
+        var (code, output, _) = await RunAsync(FfprobePath, new[]
+        {
+            "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "csv=p=0", file
+        });
+        if (code != 0) return null;
+
+        double? v = null, a = null;
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split(',');
+            if (parts.Length < 2 ||
+                !double.TryParse(parts[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var dur)) continue;
+            if (parts[0] == "video") v ??= dur;
+            else if (parts[0] == "audio") a ??= dur;
+        }
+        return v is double vv && a is double aa ? (vv, aa) : null;
     }
 
     static async Task<long> CountVideoPacketsAsync(string file)
